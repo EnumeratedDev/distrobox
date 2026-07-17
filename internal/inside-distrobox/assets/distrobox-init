@@ -1015,6 +1015,87 @@ EOF
 	fi
 }
 
+# setup_bpm will upgrade or setup all packages for BPM based systems.
+# Arguments:
+#   None
+# Expected global variables:
+#   upgrade: if we need to upgrade or not
+#   container_additional_packages: additional packages to install during this phase
+# Expected env variables:
+#   None
+# Outputs:
+#   None
+setup_bpm()
+{
+	# Update the package repository cache exactly once before installing packages.
+	bpm sync -y
+
+	# If we need to upgrade, do it and exit, no further action required.
+	if [ "${upgrade}" -ne 0 ]; then
+		bpm update --no-sync -y
+		exit
+	fi
+
+	# Check if shell_pkg is available in distro's repo. If not we
+	# fall back to bash, and we set the SHELL variable to bash so
+	# that it is set up correctly for the user.
+	if ! bpm q -d "${shell_pkg}"; then
+		shell_pkg="bash"
+	fi
+	deps="
+		${shell_pkg}
+		bash-completion
+		bc
+		curl
+		diffutils
+		findutils
+		glibc
+		gnupg
+		inetutils
+		keyutils
+		less
+		lsof
+		man-db
+		man-pages
+		ncurses
+		nss-mdns
+		openssh
+		pigz
+		pinentry
+		procps-ng
+		rsync
+		shadow
+		sudo
+		time
+		tree
+		tzdata
+		unzip
+		util-linux
+		vte-common
+		wget
+		xorg-xauth
+		zip
+		mesa
+		which
+	"
+	# shellcheck disable=SC2086,2046
+	bpm i -y $deps
+
+	# In case the locale is not available, install it
+	# will ensure we don't fallback to C.UTF-8
+	if ! locale -a | grep -qi en_us.utf8 || ! locale -a | grep -qi "$(echo "${HOST_LOCALE}" | tr -d '-')"; then
+		sed -i "s|#.*en_US.UTF-8|en_US.UTF-8|g" /etc/locale.gen
+		sed -i "s|#.*${HOST_LOCALE}|${HOST_LOCALE}|g" /etc/locale.gen
+		locale-gen -a
+	fi
+
+	# Install additional packages passed at distrbox-create time
+	if [ -n "${container_additional_packages}" ]; then
+		# shellcheck disable=SC2086
+		bpm i -y ${container_additional_packages}
+	fi
+}
+
 # setup_dnf will upgrade or setup all packages for dnf/yum based systems.
 # Arguments:
 #   manager: yum or dnf
@@ -1821,6 +1902,8 @@ if [ "${upgrade}" -ne 0 ] || [ ! -e /.containersetupdone ]; then
 		else
 			setup_apt
 		fi
+	elif command -v bpm;  then
+		setup_bpm
 	elif command -v emerge; then
 		setup_emerge
 	elif command -v pacman; then
